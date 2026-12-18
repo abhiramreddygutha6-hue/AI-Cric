@@ -1,6 +1,8 @@
 """Parse Cricsheet ball-by-ball JSON into plain dicts. No database code here."""
 from datetime import date
 
+from app.services.franchises import canonical_team as canon
+
 MATCH_TYPE_MAP = {"T20": "T20", "IT20": "T20", "ODI": "ODI", "ODM": "ODI", "Test": "Test", "MDM": "Test"}
 EXTRA_PRIORITY = ("wides", "noballs", "byes", "legbyes", "penalty")
 
@@ -20,7 +22,7 @@ def phase_for(match_type, over_no):
 
 def parse_match(data, source_id):
     info = data["info"]
-    teams = info.get("teams") or []
+    teams = [canon(t) for t in (info.get("teams") or [])]
     if len(teams) != 2:
         raise ValueError("expected exactly 2 teams")
 
@@ -45,7 +47,7 @@ def parse_match(data, source_id):
                 w = wickets[0] if wickets else None
                 deliveries.append({
                     "innings": innings_no,
-                    "batting_team": inn["team"],
+                    "batting_team": canon(inn["team"]),
                     "over_no": over_no,
                     "ball_no": ball_no,
                     "bowler": d["bowler"],
@@ -69,7 +71,8 @@ def parse_match(data, source_id):
         "tournament": tournament,
         "team1": teams[0],
         "team2": teams[1],
-        "winner": (info.get("outcome") or {}).get("winner"),
+        "winner": canon((info.get("outcome") or {}).get("winner")),
         "registry": registry,
+        "lineups": {canon(k): v for k, v in (info.get("players") or {}).items()},
         "deliveries": deliveries,
     }

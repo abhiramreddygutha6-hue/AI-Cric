@@ -1,6 +1,7 @@
 """Turn an uploaded scorecard CSV (one match) into the same dict shape as cricsheet.parse_match."""
 import re
 from app.services.cricsheet import normalize_match_type, phase_for
+from app.services.franchises import canonical_team as canon
 
 REQUIRED = ["innings", "batting_team", "over", "ball", "bowler", "batter", "runs_batter"]
 VALID_EXTRAS = {"wides", "noballs", "byes", "legbyes", "penalty"}
@@ -32,17 +33,17 @@ def csv_rows_to_match(rows, meta):
     if missing:
         raise ValueError(f"missing column(s): {', '.join(missing)}")
 
-    team1, team2 = meta["team1"].strip(), meta["team2"].strip()
+    team1, team2 = canon(meta["team1"].strip()), canon(meta["team2"].strip())
     if team1 == team2:
         raise ValueError("team1 and team2 must be different")
-    winner = (meta.get("winner") or "").strip() or None
+    winner = canon((meta.get("winner") or "").strip()) or None
     if winner and winner not in (team1, team2):
         raise ValueError("winner must be team1 or team2")
 
     match_type = normalize_match_type(meta.get("match_type") or "T20")
     deliveries = []
     for i, row in enumerate(rows, start=2):  # row 1 is the header
-        batting_team = (row.get("batting_team") or "").strip()
+        batting_team = canon((row.get("batting_team") or "").strip())
         if batting_team not in (team1, team2):
             raise ValueError(f"row {i}: batting_team '{batting_team}' is not {team1} or {team2}")
         over = _int(row, "over", i)

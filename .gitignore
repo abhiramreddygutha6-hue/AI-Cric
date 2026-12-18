@@ -11,3 +11,16 @@ storage/
 ~$*
 dist/
 node_modules/
+backend/models/
+yolov8n.pt
+backend/.env
+
+# Deployment exclusions
+*.log
+*.bak
+*.zip
+
+# Separate nested Git checkout
+/AI-Cric/
+/backend/backend/
+/backend/frontend/

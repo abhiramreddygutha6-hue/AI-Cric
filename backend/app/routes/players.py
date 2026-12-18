@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Player
@@ -13,7 +13,7 @@ def list_players(search: str | None = None, limit: int = Query(50, le=200), offs
                  db: Session = Depends(get_db)):
     stmt = select(Player).order_by(Player.name)
     if search:
-        stmt = stmt.where(Player.name.ilike(f"%{search}%"))
+        stmt = stmt.where(or_(Player.name.ilike(f"%{search}%"), Player.short_name.ilike(f"%{search}%")))
     return db.scalars(stmt.limit(limit).offset(offset)).all()
 
 

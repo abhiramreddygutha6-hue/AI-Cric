@@ -1,6 +1,6 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
-from sqlalchemy import ForeignKey, String, Integer, Float, Boolean, Date
+from sqlalchemy import DateTime, ForeignKey, String, Integer, Float, Boolean, Date, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -18,6 +18,11 @@ class Player(Base):
     cricsheet_id: Mapped[Optional[str]] = mapped_column(String(20), unique=True)
     batting_hand: Mapped[Optional[str]] = mapped_column(String(10))   # right / left
     bowling_style: Mapped[Optional[str]] = mapped_column(String(30))  # pace / off-spin / ...
+    short_name: Mapped[Optional[str]] = mapped_column(String(100), index=True)  # the name as written in Cricsheet scorecards
+    photo_url: Mapped[Optional[str]] = mapped_column(String(400))
+    photo_credit: Mapped[Optional[str]] = mapped_column(String(400))
+    country: Mapped[Optional[str]] = mapped_column(String(60))
+    is_overseas: Mapped[Optional[bool]] = mapped_column(Boolean)  # None = not known
 
 
 class Tournament(Base):
@@ -41,11 +46,46 @@ class Match(Base):
 
 class Video(Base):
     __tablename__ = "videos"
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
     match_id: Mapped[Optional[int]] = mapped_column(ForeignKey("matches.id"))
-    path: Mapped[str] = mapped_column(String(300))
-    status: Mapped[str] = mapped_column(String(20), default="uploaded")  # uploaded/processing/done/failed
+    filename: Mapped[Optional[str]] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    path: Mapped[Optional[str]] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(
+        String(20), default="pending", server_default="pending"
+    )
+    error: Mapped[Optional[str]] = mapped_column(String(500))
+    retries: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    duplicate_of: Mapped[Optional[str]] = mapped_column(String(64))
+    tracking_status: Mapped[Optional[str]] = mapped_column(String(20))
+    tracking_error: Mapped[Optional[str]] = mapped_column(String(500))
+    tracking_video_path: Mapped[Optional[str]] = mapped_column(String(500))
+    tracking_json_path: Mapped[Optional[str]] = mapped_column(String(500))
     fps: Mapped[Optional[float]] = mapped_column(Float)
+    duration_s: Mapped[Optional[float]] = mapped_column(Float)
+    width: Mapped[Optional[int]] = mapped_column(Integer)
+    height: Mapped[Optional[int]] = mapped_column(Integer)
+    frame_count: Mapped[Optional[int]] = mapped_column(Integer)
+
+
+class RoleOverride(Base):
+    __tablename__ = "role_overrides"
+    video_id: Mapped[str] = mapped_column(
+        ForeignKey("videos.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    track_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
 
 
 class Delivery(Base):
@@ -99,3 +139,39 @@ class FieldingEvent(Base):
     position_y: Mapped[Optional[float]] = mapped_column(Float)
     throw_speed_kmph: Mapped[Optional[float]] = mapped_column(Float)
     runs_saved: Mapped[Optional[float]] = mapped_column(Float)
+
+
+class MatchPlayer(Base):
+    """Who was in a team's playing XI for a match (from Cricsheet's squad list)."""
+    __tablename__ = "match_players"
+    __table_args__ = (UniqueConstraint("match_id", "team_id", "player_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"), index=True)
+
+
+class SeasonSquad(Base):
+    """A team's squad for a season (auction, retention, trades and replacements), as published by the IPL."""
+    __tablename__ = "season_squads"
+    __table_args__ = (UniqueConstraint("season", "team_id", "player_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    season: Mapped[int] = mapped_column(Integer, index=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"), index=True)
+    is_overseas: Mapped[Optional[bool]] = mapped_column(Boolean)
+    captain: Mapped[bool] = mapped_column(Boolean, default=False)
+    price_cr: Mapped[Optional[float]] = mapped_column(Float)
+    acquired: Mapped[Optional[str]] = mapped_column(String(30))
+
+
+class WaitlistEntry(Base):
+    __tablename__ = "premium_waitlist"
+    __table_args__ = (UniqueConstraint("email"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )

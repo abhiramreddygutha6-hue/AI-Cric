@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+data/cricsheet/
+storage/
+.env
+*.db
+*.db
+~$*
+*.db
+~$*
+dist/
+node_modules/

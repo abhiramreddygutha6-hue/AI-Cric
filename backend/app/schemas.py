@@ -16,6 +16,11 @@ class PlayerOut(BaseModel):
     cricsheet_id: Optional[str] = None
     batting_hand: Optional[str] = None
     bowling_style: Optional[str] = None
+    short_name: Optional[str] = None
+    photo_url: Optional[str] = None
+    photo_credit: Optional[str] = None
+    country: Optional[str] = None
+    is_overseas: Optional[bool] = None
 
 
 class MatchOut(BaseModel):

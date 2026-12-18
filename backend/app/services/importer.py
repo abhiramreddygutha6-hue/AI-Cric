@@ -1,8 +1,8 @@
 """Save parsed matches (from Cricsheet or CSV) into the database."""
 import json
 from pathlib import Path
-from sqlalchemy import insert, select
-from app.models import Delivery, Match, Player, Team, Tournament
+from sqlalchemy import func, insert, select, update
+from app.models import Delivery, Match, MatchPlayer, Player, Team, Tournament
 from app.services.cricsheet import parse_match
 
 
@@ -12,7 +12,8 @@ class Cache:
     def __init__(self):
         self.teams, self.tournaments = {}, {}
         self.players_by_cid, self.players_by_name = {}, {}
-        self.source_ids = set()
+        self.match_ids, self.source_ids = {}, set()
+        self.no_cid = set()  # players known only from squad lists so far
 
     @classmethod
     def load(cls, db):
@@ -24,8 +25,13 @@ class Cache:
         for p in db.scalars(select(Player)):
             if p.cricsheet_id:
                 c.players_by_cid[p.cricsheet_id] = p.id
+            else:
+                c.no_cid.add(p.id)
             c.players_by_name[p.name] = p.id
-        c.source_ids = set(db.scalars(select(Match.source_id)).all())
+            if p.short_name:
+                c.players_by_name.setdefault(p.short_name, p.id)
+        c.match_ids = dict(db.execute(select(Match.source_id, Match.id)).all())
+        c.source_ids = set(c.match_ids)
         return c
 
     def team_id(self, db, name):
@@ -51,13 +57,31 @@ class Cache:
             return self.players_by_cid[cricsheet_id]
         if not cricsheet_id and name in self.players_by_name:
             return self.players_by_name[name]
-        p = Player(name=name, cricsheet_id=cricsheet_id)
+        if cricsheet_id and self.players_by_name.get(name) in self.no_cid:
+            pid = self.players_by_name[name]  # a squad-only player has now appeared in a match
+            db.execute(update(Player).where(Player.id == pid).values(cricsheet_id=cricsheet_id))
+            self.no_cid.discard(pid)
+            self.players_by_cid[cricsheet_id] = pid
+            return pid
+        p = Player(name=name, short_name=name, cricsheet_id=cricsheet_id)
         db.add(p)
         db.flush()
         if cricsheet_id:
             self.players_by_cid[cricsheet_id] = p.id
         self.players_by_name[name] = p.id
         return p.id
+
+
+def _save_lineups(db, pm, cache, match_id):
+    """Who was in each team's playing XI. Counts players who neither batted nor bowled."""
+    reg, seen = pm["registry"], set()
+    for team, names in (pm.get("lineups") or {}).items():
+        tid = cache.team_id(db, team)
+        for n in names:
+            pid = cache.player_id(db, n, reg.get(n))
+            if (tid, pid) not in seen:
+                seen.add((tid, pid))
+                db.add(MatchPlayer(match_id=match_id, team_id=tid, player_id=pid))
 
 
 def save_parsed_match(db, pm, cache):
@@ -108,29 +132,48 @@ def save_parsed_match(db, pm, cache):
         })
     if rows:
         db.execute(insert(Delivery), rows)
+    _save_lineups(db, pm, cache, match.id)
     cache.source_ids.add(pm["source_id"])
+    cache.match_ids[pm["source_id"]] = match.id
     return match.id
 
 
-def import_folder(db, folder, limit=None, log=print):
-    """Import every Cricsheet *.json in a folder. Safe to re-run: already-imported
-    matches are skipped. A bad file is reported and skipped, not fatal."""
+def backfill_lineups(db, pm, cache):
+    """For a match imported earlier: add its playing XI if it has none. Returns True if rows were added."""
+    mid = cache.match_ids.get(pm["source_id"])
+    if mid is None or db.scalar(select(func.count()).select_from(MatchPlayer).where(MatchPlayer.match_id == mid)):
+        return False
+    _save_lineups(db, pm, cache, mid)
+    return True
+
+
+def import_folder(db, folder, limit=None, log=print, backfill=False):
+    """Import every Cricsheet *.json in a folder. Safe to re-run: already-imported matches are skipped
+    (or, with backfill=True, get their playing XI added). A bad file is reported and skipped, not fatal."""
     files = sorted(Path(folder).glob("*.json"))
     cache = Cache.load(db)
-    stats = {"imported": 0, "skipped": 0, "failed": 0}
+    stats = {"imported": 0, "skipped": 0, "failed": 0, "backfilled": 0}
     for f in files:
         if limit and stats["imported"] >= limit:
             break
-        if f.stem in cache.source_ids:
+        known = f.stem in cache.source_ids
+        if known and not backfill:
             stats["skipped"] += 1
             continue
         try:
             pm = parse_match(json.loads(f.read_text(encoding="utf-8")), f.stem)
-            save_parsed_match(db, pm, cache)
+            if known:
+                if backfill_lineups(db, pm, cache):
+                    stats["backfilled"] += 1
+                else:
+                    stats["skipped"] += 1
+            else:
+                save_parsed_match(db, pm, cache)
+                stats["imported"] += 1
             db.commit()
-            stats["imported"] += 1
-            if stats["imported"] % 50 == 0:
-                log(f"  imported {stats['imported']} matches...")
+            done = stats["imported"] + stats["backfilled"]
+            if done and done % 50 == 0:
+                log(f"  {stats['imported']} imported, {stats['backfilled']} lineups added...")
         except Exception as e:  # noqa: BLE001
             db.rollback()
             cache = Cache.load(db)  # drop ids from the rolled-back match

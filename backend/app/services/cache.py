@@ -6,7 +6,7 @@ import time
 _store = {}
 
 
-def get_or_compute(key, compute, ttl=300):
+def get_or_compute(key, compute, ttl=1800):
     now = time.time()
     hit = _store.get(key)
     if hit and now - hit[0] < ttl:

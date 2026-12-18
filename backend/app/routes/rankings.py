@@ -1,5 +1,5 @@
 from typing import Literal
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -56,15 +56,74 @@ def _batters(db, min_balls, phase, tournament, season):
 def rank_bowlers(min_balls: int = Query(120, ge=1), limit: int = Query(20, ge=1, le=200),
                  phase: Phase | None = None, tournament: str | None = None,
                  season: int | None = None, db: Session = Depends(get_db)):
-    key = ("bowlers", min_balls, phase, tournament, season)
-    ranked = cache.get_or_compute(key, lambda: _bowlers(db, min_balls, phase, tournament, season))
-    return ranked[:limit]
+    try:
+        key = ("bowlers", min_balls, phase, tournament, season)
+        ranked = cache.get_or_compute(key, lambda: _bowlers(db, min_balls, phase, tournament, season))
+        return ranked[:limit]
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail=f"Rankings unavailable: could not calculate bowler rankings ({type(exc).__name__}: {exc})",
+        ) from exc
 
 
 @router.get("/rankings/batters", response_model=list[RankedBatter])
 def rank_batters(min_balls: int = Query(120, ge=1), limit: int = Query(20, ge=1, le=200),
                  phase: Phase | None = None, tournament: str | None = None,
                  season: int | None = None, db: Session = Depends(get_db)):
-    key = ("batters", min_balls, phase, tournament, season)
-    ranked = cache.get_or_compute(key, lambda: _batters(db, min_balls, phase, tournament, season))
-    return ranked[:limit]
+    try:
+        key = ("batters", min_balls, phase, tournament, season)
+        ranked = cache.get_or_compute(key, lambda: _batters(db, min_balls, phase, tournament, season))
+        return ranked[:limit]
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail=f"Rankings unavailable: could not calculate batter rankings ({type(exc).__name__}: {exc})",
+        ) from exc
+
+
+@router.get("/rankings/all-rounders")
+def rank_all_rounders(min_balls: int = Query(60, ge=1), limit: int = Query(20, ge=1, le=200),
+                      phase: Phase | None = None, tournament: str | None = None,
+                      season: int | None = None, db: Session = Depends(get_db)):
+    try:
+        def compute():
+            batters = cache.get_or_compute(
+                ("batters", min_balls, phase, tournament, season),
+                lambda: _batters(db, min_balls, phase, tournament, season),
+            )
+            bowlers = cache.get_or_compute(
+                ("bowlers", min_balls, phase, tournament, season),
+                lambda: _bowlers(db, min_balls, phase, tournament, season),
+            )
+            bat_by_id = {row["player_id"]: row for row in batters}
+            bowl_by_id = {row["player_id"]: row for row in bowlers}
+            both = []
+            for pid in set(bat_by_id) & set(bowl_by_id):
+                bt = bat_by_id[pid]
+                bw = bowl_by_id[pid]
+                combined = round((bt["score"] + bw["score"]) / 2.0, 2)
+                both.append({
+                    "player_id": pid,
+                    "name": bt["name"],
+                    "score": combined,
+                    "batting_score": bt["score"],
+                    "bowling_score": bw["score"],
+                    "batting": bt["stats"],
+                    "bowling": bw["stats"],
+                })
+            both.sort(key=lambda r: r["score"], reverse=True)
+            for idx, item in enumerate(both, start=1):
+                item["rank"] = idx
+            return both
+
+        ranked = cache.get_or_compute(("all-rounders", min_balls, phase, tournament, season), compute)
+        return ranked[:limit]
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail=f"Rankings unavailable: could not calculate all-rounder rankings ({type(exc).__name__}: {exc})",
+        ) from exc

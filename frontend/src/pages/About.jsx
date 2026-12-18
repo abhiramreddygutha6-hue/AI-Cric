@@ -11,7 +11,7 @@ export default function About() {
         </GlassCard>
         <GlassCard>
           <h2>Data sources</h2>
-          <p>Cricsheet match deliveries, imported scorecards, tournament and squad records, plus optional configured live-score feeds.</p>
+          <p>Cricsheet match deliveries, imported scorecards, tournament and squad records.</p>
         </GlassCard>
         <GlassCard>
           <h2>AI approach</h2>

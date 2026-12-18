@@ -25,6 +25,10 @@ export const api = {
   upload: (path, formData) => request(path, { method: 'POST', body: formData }),
   post: (path, body) =>
     request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  adminPost: (path, body, token) =>
+    request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token }, body: JSON.stringify(body) }),
+  adminPatch: (path, body, token) =>
+    request(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token }, body: JSON.stringify(body) }),
 }
 
 // Build a query string, skipping empty values: qs({a: 1, b: ''}) -> "?a=1"

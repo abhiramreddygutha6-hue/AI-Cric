@@ -1,5 +1,4 @@
 import io
-import json
 from datetime import date
 
 from fastapi import FastAPI
@@ -31,60 +30,6 @@ def _app(tmp_path, monkeypatch):
 
     app.dependency_overrides[get_db] = override_get_db
     return app, engine, sessions
-
-
-def test_live_no_key_returns_empty_state(tmp_path, monkeypatch):
-    monkeypatch.delenv("CRICKET_API_KEY", raising=False)
-    app, engine, sessions = _app(tmp_path, monkeypatch)
-    with TestClient(app) as client:
-        response = client.get("/live")
-        assert response.status_code == 200
-        assert response.json()["configured"] is False
-        assert response.json()["matches"] == []
-        assert "not configured" in response.json()["message"]
-    engine.dispose()
-
-
-def test_live_mocked_provider_response(tmp_path, monkeypatch):
-    monkeypatch.setenv("CRICKET_API_KEY", "test-key")
-    app, engine, sessions = _app(tmp_path, monkeypatch)
-    premium._live_cache["expires"] = 0.0
-    premium._live_cache["payload"] = None
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def read(self):
-            return json.dumps(
-                {
-                    "data": [
-                        {
-                            "id": "1",
-                            "name": "Example A vs Example B",
-                            "status": "Live",
-                            "teams": [{"name": "Example A"}, {"name": "Example B"}],
-                            "score": [
-                                {"inning": "Example A", "r": 120, "w": 3, "o": 15.2},
-                            ],
-                            "matchType": "T20",
-                        }
-                    ]
-                }
-            ).encode("utf-8")
-
-    monkeypatch.setattr(premium.urllib.request, "urlopen", lambda *args, **kwargs: Response())
-    with TestClient(app) as client:
-        response = client.get("/live")
-        assert response.status_code == 200
-        body = response.json()
-        assert body["configured"] is True
-        assert body["matches"][0]["teams"] == ["Example A", "Example B"]
-        assert body["matches"][0]["scores"][0]["runs"] == 120
-    engine.dispose()
 
 
 def test_waitlist_predictor_records_and_fantasy(tmp_path, monkeypatch):
